@@ -28,7 +28,7 @@ bind() { gcloud projects add-iam-policy-binding "$PROJECT_ID" --member "serviceA
 bind "$VOICE_SA" roles/aiplatform.user            # call Gemini on Vertex AI with no API key
 bind "$VOICE_SA" roles/secretmanager.secretAccessor
 bind "$API_SA"   roles/secretmanager.secretAccessor
-[ "$DB_MODE" = cloudsql ] && bind "$API_SA" roles/cloudsql.client
+if [ "$DB_MODE" = cloudsql ]; then bind "$API_SA" roles/cloudsql.client; bind "$VOICE_SA" roles/cloudsql.client; fi
 
 echo "== secrets"
 secret() { # name, value-from-stdin; creates the secret or adds a new version only if it does not exist yet
@@ -40,6 +40,10 @@ rand | secret JWT_SECRET
 rand | secret WEBHOOK_SECRET
 rand | secret VOICE_SERVICE_TOKEN
 rand | secret WORKER_TICK_TOKEN
+if [ "$GEMINI_AUTH" = key ]; then
+  : "${GOOGLE_API_KEY:?GEMINI_AUTH=key needs GOOGLE_API_KEY (a free key from aistudio.google.com). Set it with: read -rs GOOGLE_API_KEY; export GOOGLE_API_KEY}"
+  printf %s "$GOOGLE_API_KEY" | secret GOOGLE_API_KEY
+fi
 # Groq is optional now (Gemini answers; Google STT arrives in a later step). Without a key, audio turns return 501 and text turns work.
 if [ -n "${GROQ_API_KEY:-}" ]; then printf %s "$GROQ_API_KEY" | secret GROQ_API_KEY; else echo "   GROQ_API_KEY not set: skipping (speech-to-text stays off)"; fi
 
@@ -59,5 +63,16 @@ if [ "$DB_MODE" = cloudsql ]; then
 else
   : "${DATABASE_URL:?DB_MODE=external needs DATABASE_URL (e.g. a Neon connection string)}"
   printf %s "$DATABASE_URL" | secret DATABASE_URL
+fi
+
+if [ "$VECTOR_STORE" = pgvector ] && ! gcloud secrets describe KB_DATABASE_URL >/dev/null 2>&1; then
+  echo "== knowledge-base database (pgvector)"
+  if [ "$DB_MODE" = cloudsql ]; then
+    gcloud sql databases describe "$KB_DB_NAME" --instance "$SQL_INSTANCE" >/dev/null 2>&1 || gcloud sql databases create "$KB_DB_NAME" --instance "$SQL_INSTANCE"
+    # same user and password as the API database, different database name
+    gcloud secrets versions access latest --secret DATABASE_URL | sed "s#/${DB_NAME}?#/${KB_DB_NAME}?#" | secret KB_DATABASE_URL
+  else
+    printf %s "${KB_DATABASE_URL:-$DATABASE_URL}" | secret KB_DATABASE_URL   # external: a separate URL, or the same database (tables live in the "kb" schema)
+  fi
 fi
 echo "Done. Next: ./10-deploy.sh"

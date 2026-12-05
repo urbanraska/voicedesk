@@ -4,8 +4,8 @@ Everything here is a script you read and run yourself. **These scripts have not 
 
 | Step | Script | What it does |
 |---|---|---|
-| 0 | `env.local.sh` | `export PROJECT_ID=…`, optional `REGION`, `DB_MODE`, `ALERT_EMAIL`, `GROQ_API_KEY` |
-| 1 | `00-setup.sh` | enables APIs, creates Artifact Registry (keeps last 2 images), service accounts, Secret Manager secrets, Cloud SQL (or uses your external DB) |
+| 0 | `env.local.sh` | `export PROJECT_ID=…`, optional `REGION`, `DB_MODE`, `ALERT_EMAIL`. Also export `GOOGLE_API_KEY` in the shell (`read -rs GOOGLE_API_KEY; export GOOGLE_API_KEY`), never in a file. Defaults: AI Studio key from Secret Manager (`GEMINI_AUTH=key`; `vertex` uses the service account instead), Gemini embeddings, pgvector in Cloud SQL (a second database, `voicedesk_kb`, in the same instance) |
+| 1 | `00-setup.sh` | enables APIs, creates Artifact Registry (keeps last 2 images), service accounts, Secret Manager secrets (including `GOOGLE_API_KEY`), Cloud SQL with the API and knowledge-base databases (or uses your external DB) |
 | 2 | `10-deploy.sh` | builds and pushes images, deploys voice → api → web, then wires their URLs together |
 | 3 | `20-scheduler-and-monitoring.sh` | Cloud Scheduler drives the webhook retry worker; Cloud Monitoring uptime check on `/readyz` + email alert |
 | – | `98-budget.sh` | budget alerts at 50/90/100% (alerts only; it cannot stop spending) |

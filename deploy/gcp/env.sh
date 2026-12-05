@@ -11,6 +11,10 @@ export DB_NAME="${DB_NAME:-voicedesk}"
 export DB_USER="${DB_USER:-voicedesk}"
 export AGENT_FRAMEWORK="${AGENT_FRAMEWORK:-adk}"        # adk | langgraph
 export LLM_PROVIDER="${LLM_PROVIDER:-gemini}"           # gemini | groq
+export GEMINI_AUTH="${GEMINI_AUTH:-key}"                # key = AI Studio key from Secret Manager (tested) | vertex = Vertex AI with the Cloud Run service account
+export EMBEDDING_PROVIDER="${EMBEDDING_PROVIDER:-gemini}"
+export VECTOR_STORE="${VECTOR_STORE:-pgvector}"         # pgvector | chroma (chroma is wiped on every Cloud Run restart)
+export KB_DB_NAME="${KB_DB_NAME:-voicedesk_kb}"         # the knowledge base gets its own database inside the same Cloud SQL instance
 export GEMINI_MODEL="${GEMINI_MODEL:-gemini-3.5-flash-lite}"
 export REGISTRY="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}"
 export TAG="${TAG:-$(git rev-parse --short HEAD 2>/dev/null || date +%s)}"

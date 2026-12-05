@@ -10,15 +10,21 @@ build() { # service dir -> image
 }
 build voice voice-service; build api api; build web web
 
-# attach the Groq secret only if 00-setup.sh created it
-if gcloud secrets describe GROQ_API_KEY >/dev/null 2>&1; then GROQ_SECRET=1; fi
+# environment and secrets for the voice service, built from the choices in env.sh
+VOICE_ENV="PROVIDER_MODE=live,EMBEDDING_PROVIDER=$EMBEDDING_PROVIDER,VECTOR_STORE=$VECTOR_STORE,LLM_PROVIDER=$LLM_PROVIDER,AGENT_FRAMEWORK=$AGENT_FRAMEWORK,GEMINI_MODEL=$GEMINI_MODEL,KB_SEED_DIR=/srv/kb_seed,CHROMA_PATH=/tmp/chroma"
+VOICE_SECRETS="VOICE_SERVICE_TOKEN=VOICE_SERVICE_TOKEN:latest"
+[ "$GEMINI_AUTH" = vertex ] && VOICE_ENV="$VOICE_ENV,GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=$REGION"
+[ "$GEMINI_AUTH" = key ] && VOICE_SECRETS="$VOICE_SECRETS,GOOGLE_API_KEY=GOOGLE_API_KEY:latest"
+[ "$VECTOR_STORE" = pgvector ] && VOICE_SECRETS="$VOICE_SECRETS,KB_DATABASE_URL=KB_DATABASE_URL:latest"
+# Groq is optional: attach its secret only if 00-setup.sh created it
+gcloud secrets describe GROQ_API_KEY >/dev/null 2>&1 && VOICE_SECRETS="$VOICE_SECRETS,GROQ_API_KEY=GROQ_API_KEY:latest"
+VOICE_SQL=(); [ "$DB_MODE" = cloudsql ] && [ "$VECTOR_STORE" = pgvector ] && VOICE_SQL=(--add-cloudsql-instances "${PROJECT_ID}:${REGION}:${SQL_INSTANCE}")
 COMMON=(--region "$REGION" --allow-unauthenticated --max-instances 1 --min-instances 0 --quiet)
 
 echo "== voice-service"
-gcloud run deploy voicedesk-voice --image "$REGISTRY/voice:$TAG" "${COMMON[@]}" \
+gcloud run deploy voicedesk-voice --image "$REGISTRY/voice:$TAG" "${COMMON[@]}" "${VOICE_SQL[@]}" \
   --service-account "$VOICE_SA" --memory 2Gi --cpu 1 --timeout 120 --concurrency 4 \
-  --set-env-vars "PROVIDER_MODE=live,EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-onnx},VECTOR_STORE=${VECTOR_STORE:-chroma},LLM_PROVIDER=$LLM_PROVIDER,AGENT_FRAMEWORK=$AGENT_FRAMEWORK,GEMINI_MODEL=$GEMINI_MODEL,GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=$REGION,KB_SEED_DIR=/srv/kb_seed,CHROMA_PATH=/tmp/chroma" \
-  --set-secrets "VOICE_SERVICE_TOKEN=VOICE_SERVICE_TOKEN:latest${GROQ_SECRET:+,GROQ_API_KEY=GROQ_API_KEY:latest}"
+  --set-env-vars "$VOICE_ENV" --set-secrets "$VOICE_SECRETS"
 VOICE_URL="$(url_of voicedesk-voice)"
 
 echo "== api"
@@ -36,7 +42,6 @@ WEB_URL="$(url_of voicedesk-web)"
 echo "== wiring URLs (the API needs its own public URL for Twilio signatures and the CRM webhook, and the web URL for CORS)"
 gcloud run services update voicedesk-api --region "$REGION" --quiet \
   --update-env-vars "PUBLIC_API_URL=$API_URL,CRM_WEBHOOK_URL=$API_URL/mock-crm/tickets,CORS_ORIGIN=$WEB_URL"
-gcloud run services update voicedesk-voice --region "$REGION" --quiet --update-env-vars "GOOGLE_CLOUD_LOCATION=$REGION"
 
 echo; echo "web:   $WEB_URL"; echo "api:   $API_URL"; echo "voice: $VOICE_URL"
 echo "Next: ./20-scheduler-and-monitoring.sh   then seed an admin:  see docs/gcp-deployment.md"
