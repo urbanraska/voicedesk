@@ -83,7 +83,8 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
   deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    # Runs only on main pushes, and only once the repository variable GCP_PROJECT_ID exists (so a fresh fork does not fail trying to deploy).
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && vars.GCP_PROJECT_ID != ''
     needs: [docker]
     runs-on: ubuntu-latest
     environment: production
