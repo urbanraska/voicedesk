@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Cloud Scheduler drives the webhook retry worker; Cloud Monitoring watches /readyz and emails you when it fails.
+set -euo pipefail
+cd "$(dirname "$0")"; source ./env.sh
+: "${ALERT_EMAIL:?export ALERT_EMAIL=you@example.com}"
+SCHEDULE="${TICK_SCHEDULE:-* * * * *}"     # every minute; use "*/5 * * * *" to use fewer Cloud Run requests
+API_URL="$(url_of voicedesk-api)"; HOST="${API_URL#https://}"
+TOKEN="$(gcloud secrets versions access latest --secret WORKER_TICK_TOKEN)"
+
+echo "== Cloud Scheduler -> POST /internal/worker-tick"
+if gcloud scheduler jobs describe voicedesk-worker-tick --location "$REGION" >/dev/null 2>&1; then VERB=update; else VERB=create; fi
+gcloud scheduler jobs "$VERB" http voicedesk-worker-tick --location "$REGION" --schedule "$SCHEDULE" \
+  --uri "$API_URL/internal/worker-tick" --http-method POST --headers "x-worker-token=$TOKEN" --attempt-deadline 60s
+
+echo "== Cloud Monitoring uptime check on /readyz"
+gcloud monitoring uptime create voicedesk-api-ready --resource-type=uptime-url \
+  --resource-labels="host=$HOST,project_id=$PROJECT_ID" --path=/readyz --protocol=https --period=5 --timeout=10 2>/dev/null \
+  || echo "   uptime check already exists (or this gcloud lacks the command): create it in the console if needed"
+
+echo "== alert policy -> email"
+CH="$(gcloud beta monitoring channels list --filter="displayName=voicedesk-email" --format='value(name)' | head -1)"
+[ -n "$CH" ] || CH="$(gcloud beta monitoring channels create --display-name=voicedesk-email --type=email --channel-labels="email_address=$ALERT_EMAIL" --format='value(name)')"
+cat > /tmp/policy.json <<JSON
+{"displayName":"VoiceDesk API not ready","combiner":"OR","notificationChannels":["$CH"],
+ "conditions":[{"displayName":"readyz uptime check failing","conditionThreshold":{
+   "filter":"metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type=\"uptime_url\" AND metric.labels.check_id=starts_with(\"voicedesk-api-ready\")",
+   "comparison":"COMPARISON_GT","thresholdValue":1,"duration":"300s",
+   "aggregations":[{"alignmentPeriod":"300s","perSeriesAligner":"ALIGN_NEXT_OLDER","crossSeriesReducer":"REDUCE_COUNT_FALSE","groupByFields":["resource.label.host"]}]}}]}
+JSON
+gcloud alpha monitoring policies create --policy-from-file=/tmp/policy.json || echo "   policy not created (may already exist)"
+echo "Done."

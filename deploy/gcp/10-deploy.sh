@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Build the three images, push them to Artifact Registry and deploy to Cloud Run (voice -> api -> web), then wire the URLs.
+set -euo pipefail
+cd "$(dirname "$0")"; source ./env.sh
+ROOT="$(cd ../.. && pwd)"
+gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+
+build() { # service dir -> image
+  docker build -t "$REGISTRY/$1:$TAG" "$ROOT/$2" && docker push "$REGISTRY/$1:$TAG"
+}
+build voice voice-service; build api api; build web web
+
+# attach the Groq secret only if 00-setup.sh created it
+if gcloud secrets describe GROQ_API_KEY >/dev/null 2>&1; then GROQ_SECRET=1; fi
+COMMON=(--region "$REGION" --allow-unauthenticated --max-instances 1 --min-instances 0 --quiet)
+
+echo "== voice-service"
+gcloud run deploy voicedesk-voice --image "$REGISTRY/voice:$TAG" "${COMMON[@]}" \
+  --service-account "$VOICE_SA" --memory 2Gi --cpu 1 --timeout 120 --concurrency 4 \
+  --set-env-vars "PROVIDER_MODE=live,EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-onnx},VECTOR_STORE=${VECTOR_STORE:-chroma},LLM_PROVIDER=$LLM_PROVIDER,AGENT_FRAMEWORK=$AGENT_FRAMEWORK,GEMINI_MODEL=$GEMINI_MODEL,GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=$REGION,KB_SEED_DIR=/srv/kb_seed,CHROMA_PATH=/tmp/chroma" \
+  --set-secrets "VOICE_SERVICE_TOKEN=VOICE_SERVICE_TOKEN:latest${GROQ_SECRET:+,GROQ_API_KEY=GROQ_API_KEY:latest}"
+VOICE_URL="$(url_of voicedesk-voice)"
+
+echo "== api"
+SQL_FLAGS=(); [ "$DB_MODE" = cloudsql ] && SQL_FLAGS=(--add-cloudsql-instances "${PROJECT_ID}:${REGION}:${SQL_INSTANCE}")
+gcloud run deploy voicedesk-api --image "$REGISTRY/api:$TAG" "${COMMON[@]}" "${SQL_FLAGS[@]}" \
+  --service-account "$API_SA" --memory 512Mi --cpu 1 --timeout 60 \
+  --set-env-vars "NODE_ENV=production,VOICE_SERVICE_URL=$VOICE_URL,WEBHOOK_WORKER_ENABLED=false" \
+  --set-secrets "DATABASE_URL=DATABASE_URL:latest,JWT_SECRET=JWT_SECRET:latest,WEBHOOK_SECRET=WEBHOOK_SECRET:latest,VOICE_SERVICE_TOKEN=VOICE_SERVICE_TOKEN:latest,WORKER_TICK_TOKEN=WORKER_TICK_TOKEN:latest"
+API_URL="$(url_of voicedesk-api)"
+
+echo "== web"
+gcloud run deploy voicedesk-web --image "$REGISTRY/web:$TAG" "${COMMON[@]}" --memory 512Mi --set-env-vars "API_URL=$API_URL"
+WEB_URL="$(url_of voicedesk-web)"
+
+echo "== wiring URLs (the API needs its own public URL for Twilio signatures and the CRM webhook, and the web URL for CORS)"
+gcloud run services update voicedesk-api --region "$REGION" --quiet \
+  --update-env-vars "PUBLIC_API_URL=$API_URL,CRM_WEBHOOK_URL=$API_URL/mock-crm/tickets,CORS_ORIGIN=$WEB_URL"
+gcloud run services update voicedesk-voice --region "$REGION" --quiet --update-env-vars "GOOGLE_CLOUD_LOCATION=$REGION"
+
+echo; echo "web:   $WEB_URL"; echo "api:   $API_URL"; echo "voice: $VOICE_URL"
+echo "Next: ./20-scheduler-and-monitoring.sh   then seed an admin:  see docs/gcp-deployment.md"

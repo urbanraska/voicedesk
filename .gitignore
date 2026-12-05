@@ -1,0 +1,25 @@
+# Secrets: never commit these (only the .env.example templates are meant to be shared)
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+deploy/gcp/env.local.sh
+
+# Dependencies and build output
+node_modules/
+.venv/
+__pycache__/
+.pytest_cache/
+dist/
+.next/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# Local data and scratch files
+.chroma/
+eval/results/
+*.wav
+q.json

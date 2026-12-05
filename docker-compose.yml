@@ -1,0 +1,74 @@
+# Local full stack:  cp .env.example .env  &&  docker compose up --build
+services:
+  postgres:
+    image: pgvector/pgvector:pg16   # PostgreSQL 16 with the pgvector extension (also used for the knowledge base)
+    environment: { POSTGRES_USER: voicedesk, POSTGRES_PASSWORD: voicedesk, POSTGRES_DB: voicedesk }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U voicedesk"], interval: 5s, timeout: 3s, retries: 10 }
+  redis:
+    image: redis:7-alpine
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, timeout: 3s, retries: 10 }
+  kb-db-init:   # creates the separate knowledge-base database once (the api's own database stays untouched)
+    image: pgvector/pgvector:pg16
+    environment: { PGPASSWORD: voicedesk }
+    command: ["sh", "-c", "psql -h postgres -U voicedesk -d voicedesk -tc \"SELECT 1 FROM pg_database WHERE datname='voicedesk_kb'\" | grep -q 1 || psql -h postgres -U voicedesk -d voicedesk -c 'CREATE DATABASE voicedesk_kb'"]
+    depends_on: { postgres: { condition: service_healthy } }
+  voice-service:
+    build: ./voice-service
+    environment:
+      PROVIDER_MODE: ${PROVIDER_MODE:-mock}            # set live in .env for real Gemini
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-hash}   # gemini for real embeddings
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-gemini-embedding-001}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-768}
+      VECTOR_STORE: ${VECTOR_STORE:-pgvector}
+      KB_DATABASE_URL: postgresql://voicedesk:voicedesk@postgres:5432/voicedesk_kb
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      STT_PROVIDER: ${STT_PROVIDER:-auto}
+      TTS_PROVIDER: ${TTS_PROVIDER:-auto}
+      GEMINI_TTS_MODEL: ${GEMINI_TTS_MODEL:-gemini-3.1-flash-tts-preview}
+      VOICE_SERVICE_TOKEN: ${VOICE_SERVICE_TOKEN:?set in .env}
+      AGENT_FRAMEWORK: ${AGENT_FRAMEWORK:-adk}
+      LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      REDIS_URL: redis://redis:6379
+    volumes: [chroma:/data/chroma]
+    depends_on: { redis: { condition: service_healthy }, kb-db-init: { condition: service_completed_successfully } }
+    ports: ["8000:8000"]
+  api:
+    build: ./api
+    environment:
+      DATABASE_URL: postgresql://voicedesk:voicedesk@postgres:5432/voicedesk
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:?set in .env}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?set in .env}
+      VOICE_SERVICE_URL: http://voice-service:8000
+      VOICE_SERVICE_TOKEN: ${VOICE_SERVICE_TOKEN}
+      CRM_WEBHOOK_URL: http://localhost:4000/mock-crm/tickets
+      CORS_ORIGIN: http://localhost:3000
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:4000}
+      TWILIO_VALIDATE_SIGNATURE: ${TWILIO_VALIDATE_SIGNATURE:-false}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_API_KEY: ${TWILIO_API_KEY:-}
+      TWILIO_API_SECRET: ${TWILIO_API_SECRET:-}
+      TWILIO_TWIML_APP_SID: ${TWILIO_TWIML_APP_SID:-}
+      HUMAN_AGENT_NUMBER: ${HUMAN_AGENT_NUMBER:-}
+    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy }, voice-service: { condition: service_started } }
+    ports: ["4000:4000"]
+  seed:
+    build: ./api
+    profiles: ["tools"]
+    command: ["node", "dist/seed.js"]   # the image only has the compiled code (no src/, no tsx)
+    environment:
+      DATABASE_URL: postgresql://voicedesk:voicedesk@postgres:5432/voicedesk
+      JWT_SECRET: ${JWT_SECRET}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?set in .env}
+    depends_on: { api: { condition: service_started } }
+  web:
+    build: ./web
+    environment: { API_URL: http://api:4000 }
+    depends_on: [api]
+    ports: ["3000:3000"]
+volumes: { pgdata: {}, chroma: {} }

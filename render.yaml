@@ -1,0 +1,48 @@
+# Render Blueprint: New → Blueprint → select this repo. Free-tier friendly; see docs/go-live-checklist.md.
+# Secrets marked sync:false are prompted for at creation time.
+services:
+  - type: web
+    name: voicedesk-voice
+    runtime: docker
+    dockerContext: ./voice-service
+    dockerfilePath: ./voice-service/Dockerfile
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - { key: PROVIDER_MODE, value: groq }
+      - { key: EMBEDDING_PROVIDER, value: onnx }
+      - { key: GROQ_API_KEY, sync: false }
+      - { key: VOICE_SERVICE_TOKEN, generateValue: true }
+      - { key: REDIS_URL, sync: false }   # Upstash rediss:// URL
+  - type: web
+    name: voicedesk-api
+    runtime: docker
+    dockerContext: ./api
+    dockerfilePath: ./api/Dockerfile
+    plan: free
+    healthCheckPath: /readyz
+    envVars:
+      - { key: DATABASE_URL, sync: false }   # Neon connection string
+      - { key: REDIS_URL, sync: false }
+      - { key: JWT_SECRET, generateValue: true }
+      - { key: WEBHOOK_SECRET, generateValue: true }
+      - { key: VOICE_SERVICE_URL, fromService: { type: web, name: voicedesk-voice, envVarKey: RENDER_EXTERNAL_URL } }
+      - { key: VOICE_SERVICE_TOKEN, sync: false }   # paste the value generated for voicedesk-voice
+      - { key: CRM_WEBHOOK_URL, sync: false }       # e.g. https://<api>.onrender.com/mock-crm/tickets
+      - { key: PUBLIC_API_URL, sync: false }        # https://<api>.onrender.com (used to validate Twilio signatures)
+      - { key: CORS_ORIGIN, sync: false }           # the web URL
+      - { key: TWILIO_VALIDATE_SIGNATURE, value: "true" }
+      - { key: TWILIO_ACCOUNT_SID, sync: false }
+      - { key: TWILIO_AUTH_TOKEN, sync: false }
+      - { key: TWILIO_API_KEY, sync: false }
+      - { key: TWILIO_API_SECRET, sync: false }
+      - { key: TWILIO_TWIML_APP_SID, sync: false }
+      - { key: HUMAN_AGENT_NUMBER, sync: false }
+  - type: web
+    name: voicedesk-web
+    runtime: docker
+    dockerContext: ./web
+    dockerfilePath: ./web/Dockerfile
+    plan: free
+    envVars:
+      - { key: API_URL, sync: false }   # https://<api>.onrender.com

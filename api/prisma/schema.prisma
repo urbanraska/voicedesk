@@ -1,0 +1,145 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "cjs"
+  importFileExtension = ""
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  ADMIN
+  AGENT
+}
+
+enum Channel {
+  WEB
+  PHONE
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+}
+
+enum DeliveryStatus {
+  PENDING
+  DELIVERED
+  FAILED
+}
+
+model User {
+  id            String         @id @default(uuid())
+  email         String         @unique
+  name          String
+  passwordHash  String
+  role          Role           @default(AGENT)
+  createdAt     DateTime       @default(now())
+  conversations Conversation[]
+  tickets       Ticket[]       @relation("TicketAssignee")
+}
+
+model Conversation {
+  id        String   @id @default(uuid())
+  channel   Channel  @default(WEB)
+  language  String   @default("en")
+  callSid   String?  @unique
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  startedAt DateTime @default(now())
+  turns     Turn[]
+  tickets   Ticket[]
+
+  @@index([startedAt])
+}
+
+model Turn {
+  id               String       @id @default(uuid())
+  conversationId   String
+  conversation     Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  idx              Int
+  transcript       String
+  answer           String
+  intent           String
+  confidence       Float
+  escalated        Boolean
+  escalationReason String?
+  refused          Boolean      @default(false)
+  cached           Boolean      @default(false)
+  language         String
+  promptVersion    String
+  stageLatencyMs   Json
+  totalLatencyMs   Float
+  promptTokens     Int          @default(0)
+  completionTokens Int          @default(0)
+  sttSeconds       Float        @default(0)
+  costUsd          Float        @default(0)
+  sources          Json
+  createdAt        DateTime     @default(now())
+  ticket           Ticket?
+
+  @@unique([conversationId, idx])
+  @@index([createdAt])
+}
+
+model Ticket {
+  id             String            @id @default(uuid())
+  conversationId String
+  conversation   Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  turnId         String?           @unique
+  turn           Turn?             @relation(fields: [turnId], references: [id], onDelete: SetNull)
+  status         TicketStatus      @default(OPEN)
+  priority       String            @default("normal")
+  summary        String
+  reason         String
+  assigneeId     String?
+  assignee       User?             @relation("TicketAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  externalId     String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  deliveries     WebhookDelivery[]
+
+  @@index([status, createdAt])
+}
+
+model WebhookDelivery {
+  id             String         @id @default(uuid())
+  ticketId       String
+  ticket         Ticket         @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  event          String
+  url            String
+  payload        Json
+  idempotencyKey String         @unique
+  status         DeliveryStatus @default(PENDING)
+  attempts       Int            @default(0)
+  nextAttemptAt  DateTime       @default(now())
+  lastError      String?
+  deliveredAt    DateTime?
+  createdAt      DateTime       @default(now())
+
+  @@index([status, nextAttemptAt])
+}
+
+model InboundWebhookEvent {
+  id         String   @id
+  source     String
+  receivedAt DateTime @default(now())
+}
+
+model KnowledgeDocument {
+  id        String   @id @default(uuid())
+  name      String   @unique
+  chunks    Int
+  createdAt DateTime @default(now())
+}
+
+model EvalRun {
+  id            String   @id @default(uuid())
+  mode          String
+  promptVersion String
+  metrics       Json
+  createdAt     DateTime @default(now())
+}
