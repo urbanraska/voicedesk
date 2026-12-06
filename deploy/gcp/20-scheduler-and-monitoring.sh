@@ -20,14 +20,16 @@ gcloud monitoring uptime create voicedesk-api-ready --resource-type=uptime-url \
   || echo "   uptime check already exists (or this gcloud lacks the command): create it in the console if needed"
 
 echo "== alert policy -> email"
-CH="$(gcloud beta monitoring channels list --filter="displayName=voicedesk-email" --format='value(name)' | head -1)"
+CH="$(gcloud beta monitoring channels list --filter='displayName="voicedesk-email"' --format='value(name)' | head -1)"
 [ -n "$CH" ] || CH="$(gcloud beta monitoring channels create --display-name=voicedesk-email --type=email --channel-labels="email_address=$ALERT_EMAIL" --format='value(name)')"
 cat > /tmp/policy.json <<JSON
 {"displayName":"VoiceDesk API not ready","combiner":"OR","notificationChannels":["$CH"],
  "conditions":[{"displayName":"readyz uptime check failing","conditionThreshold":{
-   "filter":"metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type=\"uptime_url\" AND metric.labels.check_id=starts_with(\"voicedesk-api-ready\")",
+   "filter":"metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type=\"uptime_url\" AND resource.labels.host=\"$HOST\"",
    "comparison":"COMPARISON_GT","thresholdValue":1,"duration":"300s",
    "aggregations":[{"alignmentPeriod":"300s","perSeriesAligner":"ALIGN_NEXT_OLDER","crossSeriesReducer":"REDUCE_COUNT_FALSE","groupByFields":["resource.label.host"]}]}}]}
 JSON
-gcloud alpha monitoring policies create --policy-from-file=/tmp/policy.json || echo "   policy not created (may already exist)"
+EXISTING="$(gcloud alpha monitoring policies list --filter='displayName="VoiceDesk API not ready"' --format='value(name)' | head -1)"
+if [ -n "$EXISTING" ]; then echo "   alert policy already exists, left unchanged"
+else gcloud alpha monitoring policies create --policy-from-file=/tmp/policy.json >/dev/null && echo "   alert policy created"; fi
 echo "Done."
