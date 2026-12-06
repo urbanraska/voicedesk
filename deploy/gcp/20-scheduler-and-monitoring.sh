@@ -3,14 +3,16 @@
 set -euo pipefail
 cd "$(dirname "$0")"; source ./env.sh
 : "${ALERT_EMAIL:?export ALERT_EMAIL=you@example.com}"
-SCHEDULE="${TICK_SCHEDULE:-* * * * *}"     # every minute; use "*/5 * * * *" to use fewer Cloud Run requests
+SCHEDULE="${TICK_SCHEDULE:-*/5 * * * *}"   # every 5 minutes keeps Cloud Run requests low; use "* * * * *" for every minute
 API_URL="$(url_of voicedesk-api)"; HOST="${API_URL#https://}"
 TOKEN="$(gcloud secrets versions access latest --secret WORKER_TICK_TOKEN)"
 
 echo "== Cloud Scheduler -> POST /internal/worker-tick"
-if gcloud scheduler jobs describe voicedesk-worker-tick --location "$REGION" >/dev/null 2>&1; then VERB=update; else VERB=create; fi
+# create takes --headers, update takes --update-headers. Output is hidden so a failure never prints the token.
+if gcloud scheduler jobs describe voicedesk-worker-tick --location "$REGION" >/dev/null 2>&1; then VERB=update; HDR=--update-headers; else VERB=create; HDR=--headers; fi
 gcloud scheduler jobs "$VERB" http voicedesk-worker-tick --location "$REGION" --schedule "$SCHEDULE" \
-  --uri "$API_URL/internal/worker-tick" --http-method POST --headers "x-worker-token=$TOKEN" --attempt-deadline 60s
+  --uri "$API_URL/internal/worker-tick" --http-method POST "$HDR=x-worker-token=$TOKEN" --attempt-deadline 60s >/dev/null \
+  && echo "   scheduler job ready ($SCHEDULE)" || { echo "   scheduler job failed (details hidden to keep the token out of the terminal)"; exit 1; }
 
 echo "== Cloud Monitoring uptime check on /readyz"
 gcloud monitoring uptime create voicedesk-api-ready --resource-type=uptime-url \
