@@ -3,10 +3,25 @@
 set -euo pipefail
 cd "$(dirname "$0")"; source ./env.sh
 ROOT="$(cd ../.. && pwd)"
-gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+# BUILD_MODE=cloudbuild (default): Google builds and pushes the images inside its own network, so a flaky or blocked connection from your
+# shell cannot break the push. BUILD_MODE=docker builds on this machine and pushes from it.
+BUILD_MODE="${BUILD_MODE:-cloudbuild}"
+if [ "$BUILD_MODE" = cloudbuild ]; then
+  gcloud services enable cloudbuild.googleapis.com
+  PN="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+  # New projects run builds as the default Compute Engine service account; it needs the builder role to push images and write logs.
+  gcloud projects add-iam-policy-binding "$PROJECT_ID" --member "serviceAccount:${PN}-compute@developer.gserviceaccount.com" \
+    --role roles/cloudbuild.builds.builder --condition=None >/dev/null
+else
+  gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+fi
 
 build() { # service dir -> image
-  docker build -t "$REGISTRY/$1:$TAG" "$ROOT/$2" && docker push "$REGISTRY/$1:$TAG"
+  if [ "$BUILD_MODE" = cloudbuild ]; then
+    gcloud builds submit "$ROOT/$2" --tag "$REGISTRY/$1:$TAG" --quiet
+  else
+    docker build -t "$REGISTRY/$1:$TAG" "$ROOT/$2" && docker push "$REGISTRY/$1:$TAG"
+  fi
 }
 build voice voice-service; build api api; build web web
 
