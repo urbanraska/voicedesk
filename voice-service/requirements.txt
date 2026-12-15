@@ -2,7 +2,7 @@ fastapi==0.165.1
 uvicorn[standard]==0.46.0
 pydantic==2.13.4
 python-multipart==0.0.27
-httpx==0.28.1
+httpx==0.29.0
 groq==1.7.0
 langgraph==1.2.25
 chromadb==1.5.9
