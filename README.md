@@ -1,10 +1,14 @@
 # VoiceDesk
 
-[![CI](https://github.com/urbanraska/voicedesk/actions/workflows/ci.yml/badge.svg)](https://github.com/urbanraska/voicedesk/actions/workflows/ci.yml)
+[![CI](https://github.com/urbanraska/voicedesk/actions/workflows/ci.yml/badge.svg)](https://github.com/urbanraska/voicedesk/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**A voice support agent built on Google's Gemini stack.** A caller speaks (browser microphone, or a phone call through Twilio). VoiceDesk transcribes the audio, retrieves the answer from a knowledge base, replies with a structured and guard-railed LLM response, speaks it back, and **hands the caller to a human with a ticket pushed to a CRM** whenever it should not answer on its own.
+**A voice support agent built on Google's Gemini stack.** A caller speaks into the browser microphone (a Twilio phone-call IVR is also implemented in the API). VoiceDesk transcribes the audio, retrieves the answer from a knowledge base, replies with a structured and guard-railed LLM response, speaks it back, and **hands the caller to a human with a ticket pushed to a CRM** whenever it should not answer on its own.
 
 The demo company is a fictional internet provider, "Brightline Fiber". The point of the project is the engineering around the model: grounded answers, safe fallbacks, measured quality, cost and latency per turn, and a deployment path to Google Cloud.
+
+## Live demo
+
+The hosted version runs on my own Google Cloud account (Cloud Run + Cloud SQL) as a staff-only console. I keep it private so that a portfolio project does not turn into a running bill. **A live walkthrough is available on request**: message me and I will switch it on and send you a login. You can also run the whole stack yourself in a few minutes with the Quick start below, including an offline mode that needs no API keys.
 
 ## What it demonstrates
 
@@ -22,7 +26,7 @@ The demo company is a fictional internet provider, "Brightline Fiber". The point
 ```mermaid
 flowchart LR
     B["Browser<br/>Next.js console"] -- "httpOnly cookie" --> P["Web proxy<br/>/api/proxy"]
-    T["Twilio phone / WebRTC"] -- "TwiML webhooks" --> A
+    T["Twilio phone / WebRTC<br/>(IVR code included, not connected to a number)"] -- "TwiML webhooks" --> A
     P -- "Bearer JWT" --> A["API<br/>Express + Prisma"]
     A -- "service token" --> V["Voice service<br/>FastAPI"]
     A --- DB[("PostgreSQL<br/>users, conversations,<br/>tickets, outbox")]
@@ -119,12 +123,13 @@ The first run scored 0.875 overall, with escalation recall of only 0.55. Five qu
 
 Docker Compose runs the whole stack locally: PostgreSQL with pgvector, Redis, the three services, and a one-off seed job.
 
-`deploy/gcp/` holds scripts for Google Cloud: Cloud Run for the three services, Artifact Registry, Secret Manager, Cloud SQL or an external database, Cloud Scheduler for the webhook worker, a Cloud Monitoring uptime check, and a budget alert. `.github/workflows/ci.yml` runs the tests for every service on each push, and on `main` builds the images and deploys with Workload Identity Federation, so no key file is stored in GitHub. See `deploy/gcp/README.md` and `docs/gcp-deployment.md` for costs and limits.
+`deploy/gcp/` holds scripts for Google Cloud: Cloud Run for the three services, Artifact Registry, Secret Manager, Cloud SQL or an external database, Cloud Scheduler for the webhook worker, a Cloud Monitoring uptime check, and a budget alert. `.github/workflows/ci.yml` runs the tests for every service on each push, and on `main` builds the images and deploys with Workload Identity Federation, so no key file is stored in GitHub. See `deploy/gcp/README.md` and `docs/gcp-deployment.md` for costs and limits. For a personal project, remove public access (`allUsers` / `roles/run.invoker`) between demos so only invited reviewers can reach it.
 
 ## Project status and limits
 
 - **Verified:** the full stack runs locally and in Docker Compose with Gemini, ADK, pgvector and Gemini speech. The unit and integration tests pass, and the pgvector tests run against a real PostgreSQL.
-- **Not yet verified:** the Cloud Run deploy scripts and the GitHub Actions deploy job have not been run against a real Google Cloud project, so expect small fixes on the first run.
+- **Deployed:** the three services run on Google Cloud Run with Cloud SQL (PostgreSQL + pgvector), Secret Manager and CI/CD from GitHub Actions. Access is by login (ADMIN / AGENT) and the deployment is kept private; see Live demo.
+- **Not yet done:** the Twilio IVR routes and their tests are in the API, but no phone number is connected. Customer self-service sign-in and a Vertex AI switch (the code reads the Vertex settings) are planned, not deployed.
 - **Latency:** a spoken turn takes about 12 seconds on the free Gemini tier, because it chains transcription, retrieval, the agent and speech synthesis. `AGENT_FRAMEWORK=langgraph` roughly halves the answer time.
 - **Preview models:** the Gemini text-to-speech model is a preview and its name changes; set `GEMINI_TTS_MODEL` if it is retired.
 - **Data and quotas:** the free Gemini tier has daily limits, and Google may use free-tier prompts to improve its products, so do not send real customer data through it.
@@ -141,3 +146,7 @@ docs/            Scope and estimate, UAT test plan, go-live checklist, GCP deplo
 .github/         CI/CD workflow
 docker-compose.yml, .env.example
 ```
+
+## License
+
+Released under the [MIT License](LICENSE). Contributions are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
