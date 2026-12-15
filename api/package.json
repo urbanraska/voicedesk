@@ -34,7 +34,7 @@
     "pino-http": "^10.5.0",
     "prisma": "7.10.1",
     "tsx": "^4.20.3",
-    "twilio": "^5.8.0",
+    "twilio": "^6.4.0",
     "zod": "^3.25.76"
   },
   "devDependencies": {
